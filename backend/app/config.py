@@ -5,6 +5,9 @@ class Settings(BaseSettings):
     app_name: str = "AI Enterprise Research & Action Agent"
     environment: str = "development"
     database_url: str
+    alpha_vantage_api_key: str
+    news_api_key: str
+    groq_api_key: str
 
     model_config = SettingsConfigDict(
         env_file=".env",
