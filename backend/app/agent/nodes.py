@@ -4,7 +4,8 @@ from app.services.company_data import CompanyDataService
 from app.services.company_resolver import CompanyResolver
 from app.services.news_service import NewsService
 from app.services.llm_service import LLMService
-
+from app.agent.state import ResearchState
+from app.agent.plan import ResearchPlan
 
 async def research_planner(
     state: ResearchState,
@@ -93,23 +94,41 @@ async def collect_company(
     state: ResearchState,
 ) -> ResearchState:
 
-    resolver = CompanyResolver()
-
-    ticker = resolver.resolve(
-        state["company_name"]
+    errors = list(
+        state.get("errors", [])
     )
 
-    company_service = CompanyDataService()
+    try:
 
-    company_data = await company_service.get_company(
-        ticker
-    )
+        resolver = CompanyResolver()
 
-    return {
-        **state,
-        "ticker": ticker,
-        "company_data": company_data,
-    }
+        ticker = resolver.resolve(
+            state["company_name"]
+        )
+
+        company_service = CompanyDataService()
+
+        company_data = await company_service.get_company(
+            ticker
+        )
+
+        return {
+            **state,
+            "ticker": ticker,
+            "company_data": company_data,
+            "errors": errors,
+        }
+
+    except Exception as error:
+
+        errors.append(
+            f"Company data collection failed: {error}"
+        )
+
+        return {
+            **state,
+            "errors": errors,
+        }
 
 
 async def collect_news(
@@ -155,21 +174,40 @@ async def collect_web_search(
     state: ResearchState,
 ) -> ResearchState:
 
-    search_service = WebSearchService()
-
-    query = (
-        f"{state['company_name']} "
-        "latest business developments "
-        "technology competitors industry"
+    errors = list(
+        state.get("errors", [])
     )
 
-    results = await search_service.search(
-        query
-    )
+    try:
 
-    return {
-        **state,
-        "search_results": results,
-    }
+        search_service = WebSearchService()
+
+        query = (
+            f"{state['company_name']} "
+            "latest business developments "
+            "technology competitors industry"
+        )
+
+        results = await search_service.search(
+            query
+        )
+
+        return {
+            **state,
+            "search_results": results,
+            "errors": errors,
+        }
+
+    except Exception as error:
+
+        errors.append(
+            f"Web search failed: {error}"
+        )
+
+        return {
+            **state,
+            "search_results": [],
+            "errors": errors,
+        }
 
     
