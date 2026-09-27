@@ -19,6 +19,11 @@ class User(Base):
         nullable=False
     )
 
+    password_hash: Mapped[str] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
@@ -33,29 +38,26 @@ class User(Base):
 class ResearchReport(Base):
     __tablename__ = "research_reports"
 
-    id: Mapped[int] = mapped_column(
-        primary_key=True
-    )
-
+    id: Mapped[int] = mapped_column(primary_key=True)
     company_name: Mapped[str] = mapped_column(
         String(255),
-        nullable=False
+        nullable=False,
     )
-
+    
     report_content: Mapped[str] = mapped_column(
-        Text,
-        nullable=False
-    )
-
+            Text,
+            nullable=False,
+        )
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
-        nullable=False
+        nullable=False,
     )
+    
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
-        nullable=False
+        nullable=False,
     )
 
     user: Mapped["User"] = relationship(
@@ -70,22 +72,21 @@ class ResearchReport(Base):
 class Source(Base):
     __tablename__ = "sources"
 
-    id: Mapped[int] = mapped_column(
-        primary_key=True
-    )
+    id: Mapped[int] = mapped_column(primary_key=True)
 
     url: Mapped[str] = mapped_column(
         Text,
-        nullable=False
+        nullable=False,
     )
 
     title: Mapped[str | None] = mapped_column(
-        String(500)
+        String(500),
+        nullable=True,
     )
 
     report_id: Mapped[int] = mapped_column(
         ForeignKey("research_reports.id"),
-        nullable=False
+        nullable=False,
     )
 
     report: Mapped["ResearchReport"] = relationship(
@@ -96,22 +97,20 @@ class Source(Base):
 class AgentRun(Base):
     __tablename__ = "agent_runs"
 
-    id: Mapped[int] = mapped_column(
-        primary_key=True
-    )
+    id: Mapped[int] = mapped_column(primary_key=True)
 
     company_name: Mapped[str] = mapped_column(
         String(255),
-        nullable=False
+        nullable=False,
     )
 
     status: Mapped[str] = mapped_column(
         String(50),
-        nullable=False
+        nullable=False,
     )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
         default=datetime.utcnow,
-        nullable=False
+        nullable=False,
     )

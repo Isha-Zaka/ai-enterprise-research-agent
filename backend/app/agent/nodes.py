@@ -1,11 +1,14 @@
+import json
+
+from app.agent.plan import ResearchPlan
 from app.agent.state import ResearchState
 
 from app.services.company_data import CompanyDataService
 from app.services.company_resolver import CompanyResolver
 from app.services.news_service import NewsService
+from app.services.web_search import WebSearchService
 from app.services.llm_service import LLMService
-from app.agent.state import ResearchState
-from app.agent.plan import ResearchPlan
+
 
 async def research_planner(
     state: ResearchState,
@@ -16,77 +19,101 @@ async def research_planner(
     llm_service = LLMService()
 
     prompt = f"""
-You are a research planning agent.
+You are an enterprise research planning agent.
 
-The user wants an enterprise research brief about:
+The user wants a research brief about:
 
 {company_name}
 
-Decide which information sources are required.
+Decide which research sources are required.
 
 Available sources:
 
-1. company
-   - Company profile
-   - Sector
-   - Industry
-   - Description
-   - Financial/company fundamentals
+company:
+Company profile, sector, industry and business information.
 
-2. news
-   - Recent developments
-   - Recent announcements
-   - Market/business signals
+news:
+Recent company developments and announcements.
 
-3. search
-   - General web information
-   - Competitors
-   - Industry information
-   - Other publicly available information
+search:
+Broader web research, competitors, industry trends and
+technology developments.
 
-For a normal comprehensive company research request,
-return all three.
+Return ONLY valid JSON.
 
-Return ONLY a comma-separated list.
+The JSON MUST have exactly these fields:
 
-Example:
+{{
+    "company": true,
+    "news": true,
+    "search": true
+}}
 
-company,news,search
+Do not add any explanation.
+Do not use markdown.
+Do not use code fences.
+
+For a comprehensive company research request,
+select the useful sources.
 """
 
     response = await llm_service.llm.ainvoke(
         prompt
     )
 
-    raw_sources = response.content.strip().lower()
+    raw_content = response.content.strip()
 
-    sources = [
-        source.strip()
-        for source in raw_sources.split(",")
-        if source.strip()
-    ]
+    if raw_content.startswith("```"):
 
-    valid_sources = {
-        "company",
-        "news",
-        "search",
-    }
+        raw_content = raw_content.replace(
+            "```json",
+            ""
+        )
 
-    sources = [
-        source
-        for source in sources
-        if source in valid_sources
-    ]
+        raw_content = raw_content.replace(
+            "```",
+            ""
+        )
 
-    if not sources:
-        sources = [
+        raw_content = raw_content.strip()
+
+    try:
+
+        parsed_plan = json.loads(
+            raw_content
+        )
+
+        plan = ResearchPlan.model_validate(
+            parsed_plan
+        )
+
+    except Exception as error:
+
+        raise ValueError(
+            f"Invalid research plan returned by LLM: {error}"
+        )
+
+    required_sources = []
+
+    if plan.company:
+        required_sources.append("company")
+
+    if plan.news:
+        required_sources.append("news")
+
+    if plan.search:
+        required_sources.append("search")
+
+    if not required_sources:
+
+        required_sources = [
             "company",
             "news",
         ]
 
     return {
         **state,
-        "required_sources": sources,
+        "required_sources": required_sources,
     }
 
 
@@ -135,39 +162,35 @@ async def collect_news(
     state: ResearchState,
 ) -> ResearchState:
 
-    news_service = NewsService()
-
-    articles = await news_service.search_news(
-        state["company_name"]
+    errors = list(
+        state.get("errors", [])
     )
 
-    return {
-        **state,
-        "articles": articles,
-    }
+    try:
 
+        news_service = NewsService()
 
-async def generate_report(
-    state: ResearchState,
-) -> ResearchState:
+        articles = await news_service.search_news(
+            state["company_name"]
+        )
 
-    llm_service = LLMService()
+        return {
+            **state,
+            "articles": articles,
+            "errors": errors,
+        }
 
-    report = await llm_service.generate_research(
-        company_data=state.get(
-            "company_data",
-            {},
-        ),
-        articles=state.get(
-            "articles",
-            [],
-        ),
-    )
+    except Exception as error:
 
-    return {
-        **state,
-        "report": report,
-    }
+        errors.append(
+            f"News collection failed: {error}"
+        )
+
+        return {
+            **state,
+            "articles": [],
+            "errors": errors,
+        }
 
 
 async def collect_web_search(
@@ -209,5 +232,139 @@ async def collect_web_search(
             "search_results": [],
             "errors": errors,
         }
+def normalize_evidence(
+    state: ResearchState,
+) -> ResearchState:
 
+    evidence = []
+
+    # ---------------------------------------------
+    # Company evidence
+    # ---------------------------------------------
+
+    company_data = state.get("company_data", {})
+
+    if company_data:
+
+        company_name = company_data.get(
+            "Name",
+            state["company_name"],
+        )
+
+        description = company_data.get(
+            "Description",
+            "",
+        )
+
+        evidence.append(
+            {
+                "type": "company",
+                "title": f"{company_name} company profile",
+                "url": "",
+                "content": description,
+            }
+        )
+
+    # ---------------------------------------------
+    # News evidence
+    # ---------------------------------------------
+
+    for article in state.get("articles", []):
+
+        evidence.append(
+            {
+                "type": "news",
+                "title": article.get(
+                    "title",
+                    "Untitled article",
+                ),
+                "url": article.get(
+                    "url",
+                    "",
+                ),
+                "content": article.get(
+                    "description",
+                    "",
+                ),
+                "source": article.get(
+                    "source",
+                    {},
+                ).get(
+                    "name",
+                    "Unknown",
+                ),
+                "published_at": article.get(
+                    "publishedAt",
+                    "",
+                ),
+            }
+        )
+
+    # ---------------------------------------------
+    # Web search evidence
+    # ---------------------------------------------
+
+    for result in state.get(
+        "search_results",
+        [],
+    ):
+
+        evidence.append(
+            {
+                "type": "web",
+                "title": result.get(
+                    "title",
+                    "Untitled result",
+                ),
+                "url": result.get(
+                    "url",
+                    "",
+                ),
+                "content": result.get(
+                    "content",
+                    "",
+                ),
+            }
+        )
+
+    return {
+        **state,
+        "evidence": evidence,
+    }
+
+async def generate_report(
+    state: ResearchState
+) -> ResearchState:
+
+    llm_service = LLMService()
+
+    company_data = state.get(
+        "company_data",
+        {}
+    )
+
+    evidence = state.get(
+        "evidence",
+        []
+    )
+
+    errors = state.get(
+        "errors",
+        []
+    )
+
+    structured_report = (
+        await llm_service.generate_research(
+            company_data=company_data,
+            evidence=evidence,
+        )
+    )
+
+    report_json = structured_report
     
+
+    return {
+        **state,
+        "report": report_json,
+        "errors": errors,
+    }

@@ -5,6 +5,7 @@ from app.agent.nodes import (
     collect_news,
     collect_web_search,
     generate_report,
+    normalize_evidence,
     research_planner,
 )
 
@@ -14,6 +15,9 @@ from app.agent.state import ResearchState
 def route_after_planner(
     state: ResearchState,
 ):
+    """
+    Decide which data collection node should run first.
+    """
 
     sources = state.get(
         "required_sources",
@@ -29,16 +33,19 @@ def route_after_planner(
     if "search" in sources:
         return "collect_web_search"
 
-    return "generate_report"
+    return "normalize_evidence"
 
 
 def route_after_company(
     state: ResearchState,
 ):
+    """
+    Decide what should run after company data collection.
+    """
 
     sources = state.get(
         "required_sources",
-        [],
+        []
     )
 
     if "news" in sources:
@@ -47,31 +54,40 @@ def route_after_company(
     if "search" in sources:
         return "collect_web_search"
 
-    return "generate_report"
+    return "normalize_evidence"
 
 
 def route_after_news(
     state: ResearchState,
 ):
+    """
+    Decide what should run after news collection.
+    """
 
     sources = state.get(
         "required_sources",
-        [],
+        []
     )
 
     if "search" in sources:
         return "collect_web_search"
 
-    return "generate_report"
+    return "normalize_evidence"
 
 
 def build_research_graph():
+
+    # ---------------------------------------------
+    # Create graph
+    # ---------------------------------------------
 
     graph = StateGraph(
         ResearchState
     )
 
-    # Nodes
+    # ---------------------------------------------
+    # Add nodes
+    # ---------------------------------------------
 
     graph.add_node(
         "research_planner",
@@ -94,18 +110,27 @@ def build_research_graph():
     )
 
     graph.add_node(
+        "normalize_evidence",
+        normalize_evidence,
+    )
+
+    graph.add_node(
         "generate_report",
         generate_report,
     )
 
+    # ---------------------------------------------
     # START → Planner
+    # ---------------------------------------------
 
     graph.add_edge(
         START,
         "research_planner",
     )
 
-    # Planner → first tool
+    # ---------------------------------------------
+    # Planner → Collection
+    # ---------------------------------------------
 
     graph.add_conditional_edges(
         "research_planner",
@@ -114,11 +139,13 @@ def build_research_graph():
             "collect_company": "collect_company",
             "collect_news": "collect_news",
             "collect_web_search": "collect_web_search",
-            "generate_report": "generate_report",
+            "normalize_evidence": "normalize_evidence",
         },
     )
 
-    # Company → next tool
+    # ---------------------------------------------
+    # Company → Next Collection
+    # ---------------------------------------------
 
     graph.add_conditional_edges(
         "collect_company",
@@ -126,33 +153,51 @@ def build_research_graph():
         {
             "collect_news": "collect_news",
             "collect_web_search": "collect_web_search",
-            "generate_report": "generate_report",
+            "normalize_evidence": "normalize_evidence",
         },
     )
 
-    # News → next tool
+    # ---------------------------------------------
+    # News → Next Collection
+    # ---------------------------------------------
 
     graph.add_conditional_edges(
         "collect_news",
         route_after_news,
         {
             "collect_web_search": "collect_web_search",
-            "generate_report": "generate_report",
+            "normalize_evidence": "normalize_evidence",
         },
     )
 
-    # Search → Report
+    # ---------------------------------------------
+    # Web Search → Evidence Normalization
+    # ---------------------------------------------
 
     graph.add_edge(
         "collect_web_search",
+        "normalize_evidence",
+    )
+
+    # ---------------------------------------------
+    # Evidence → LLM
+    # ---------------------------------------------
+
+    graph.add_edge(
+        "normalize_evidence",
         "generate_report",
     )
 
-    # Report → END
+    ## LLM → END
+    # ---------------------------------------------
 
     graph.add_edge(
         "generate_report",
         END,
     )
+
+    # ---------------------------------------------
+    # Compile
+    # ---------------------------------------------
 
     return graph.compile()

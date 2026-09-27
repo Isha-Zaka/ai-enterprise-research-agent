@@ -1,14 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.agent.graph import build_research_graph
 from app.db.database import get_db
-from app.db.models import ResearchReport
-from app.schemas.research import ResearchRequest, ResearchResponse
+from app.db.models import ResearchReport, Source
+from app.schemas.research import (
+    ResearchRequest,
+    ResearchResponse,
+)
 
-from app.services.company_data import CompanyDataService
-from app.services.company_resolver import CompanyResolver
-from app.services.news_service import NewsService
-from app.services.llm_service import LLMService
+from app.api.auth import get_current_user
+from app.db.models import ResearchReport, Source, User
 
 
 router = APIRouter(
@@ -24,117 +26,123 @@ router = APIRouter(
 async def create_research(
     request: ResearchRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
 
-    # -----------------------------------
-    # 1. Resolve company name → ticker
-    # -----------------------------------
+    # ==================================================
+    # 1. Build LangGraph
+    # ==================================================
 
-    resolver = CompanyResolver()
+    graph = build_research_graph()
 
-    try:
+    # ==================================================
+    # 2. Initial State
+    # ==================================================
 
-        ticker = resolver.resolve(
-            request.company_name
-        )
+    initial_state = {
+        "company_name": request.company_name,
+        "errors": [],
+    }
 
-    except ValueError as error:
-
-        raise HTTPException(
-            status_code=404,
-            detail=str(error),
-        )
-
-
-    # -----------------------------------
-    # 2. Get company information
-    # -----------------------------------
-
-    company_service = CompanyDataService()
+    # ==================================================
+    # 3. Execute Agent
+    # ==================================================
 
     try:
 
-        company_data = await company_service.get_company(
-            ticker
-        )
-
-    except ValueError as error:
-
-        raise HTTPException(
-            status_code=502,
-            detail=str(error),
-        )
-
-
-    # -----------------------------------
-    # 3. Get recent news
-    # -----------------------------------
-
-    news_service = NewsService()
-
-    try:
-
-        articles = await news_service.search_news(
-            request.company_name
-        )
-
-    except ValueError as error:
-
-        raise HTTPException(
-            status_code=502,
-            detail=str(error),
-        )
-
-
-    # -----------------------------------
-    # 4. Generate AI research report
-    # -----------------------------------
-
-    llm_service = LLMService()
-
-    try:
-
-        report_content = await llm_service.generate_research(
-            company_data=company_data,
-            articles=articles,
+        result = await graph.ainvoke(
+            initial_state
         )
 
     except Exception as error:
 
         raise HTTPException(
             status_code=502,
-            detail=f"LLM generation failed: {str(error)}",
+            detail=f"Agent execution failed: {error}",
         )
 
+    # ==================================================
+    # 4. Validate Report
+    # ==================================================
 
-    # -----------------------------------
-    # 5. Save report
-    # -----------------------------------
+    report_content = result.get(
+        "report"
+    )
 
-    company_name = company_data.get(
-        "Name",
+    if not report_content:
+
+        raise HTTPException(
+            status_code=502,
+            detail="Agent completed without generating a report.",
+        )
+
+    # ==================================================
+    # 5. Create Research Report
+    # ==================================================
+
+    company_name = result.get(
+        "company_name",
         request.company_name,
     )
 
     report = ResearchReport(
-
         company_name=company_name,
-
         report_content=report_content,
-
-        # Temporary until JWT authentication
-        user_id=1,
+        user_id=current_user.id,  # Temporary until JWT authentication
     )
 
     db.add(report)
 
+    # Flush gives us report.id before commit
+    db.flush()
+
+    # ==================================================
+    # 6. Save Evidence Sources
+    # ==================================================
+
+    evidence = result.get(
+        "evidence",
+        []
+    )
+
+    for item in evidence:
+
+        url = item.get(
+            "url",
+            ""
+        )
+
+        title = item.get(
+            "title",
+            "Unknown source"
+        )
+
+        # Don't save evidence that has no URL
+        if not url:
+            continue
+
+        source = Source(
+            url=url,
+            title=title,
+            report_id=report.id,
+        )
+
+        db.add(source)
+
+    # ==================================================
+    # 7. Commit Everything
+    # ==================================================
+
     db.commit()
+
+    # ==================================================
+    # 8. Refresh Report
+    # ==================================================
 
     db.refresh(report)
 
-
-    # -----------------------------------
-    # 6. Return response
-    # -----------------------------------
+    # ==================================================
+    # 9. Return Response
+    # ==================================================
 
     return report
