@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from app.agent.graph import build_research_graph
 
@@ -15,63 +16,12 @@ async def main():
     result = await graph.ainvoke(
         initial_state
     )
-
-    print("\n")
-    print("=" * 60)
-    print("AGENT RESULT")
-    print("=" * 60)
-
-    print("\nCompany:")
-    print(
-        result.get("company_name")
-    )
-
-    print("\nTicker:")
-    print(
-        result.get("ticker")
-    )
-
-    print("\nArticles:")
-    print(
-        len(result.get("articles", []))
-    )
-
-    print("\nReport:")
-    print(
-        result.get("report")
-    )
-
-    print("=" * 60)
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
     
-
-
-# new code
-
-import asyncio
-
-from app.agent.graph import build_research_graph
-
-
-async def main():
-
-    graph = build_research_graph()
-
-    initial_state = {
-        "company_name": "NVIDIA",
-        "errors": [],
-    }
-
-    result = await graph.ainvoke(
-        initial_state
-    )
+    print("RESULT KEYS:", result.keys())
 
     print("\n")
     print("=" * 70)
-    print("AGENT RESULT")
+    print("STRUCTURED AGENT RESULT")
     print("=" * 70)
 
     print("\nCompany:")
@@ -89,23 +39,38 @@ async def main():
         result.get("required_sources")
     )
 
-    print("\nArticles:")
+    print("\nEvidence Count:")
     print(
         len(
             result.get(
-                "articles",
-                [],
+                "evidence",
+                []
             )
         )
     )
 
-    print("\nReport:")
+    print("\nStructured Report:")
+
+    report = result.get(
+        "report"
+    )
+
+    if report:
+        print("\nStructured Report:")
+        print(report.model_dump_json(indent=2))
+
+    print("\nErrors:")
+
     print(
-        result.get("report")
+        result.get(
+            "errors",
+            []
+        )
     )
 
     print("=" * 70)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())    
+
+    asyncio.run(main())
